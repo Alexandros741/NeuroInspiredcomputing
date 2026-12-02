@@ -1,16 +1,18 @@
-"""Training, validation and checkpoint creation. Run: python train.py --help."""
-
-import argparse
 import csv
 import time
-from pathlib import Path
+from dataclasses import replace
 
 import torch
 from torch import nn
 
-from config import TrainingConfig
+from config import DATASETS_DIR, MODELS_DIR, TrainingConfig
 from data import create_data_loaders
-from model import ProkrastCNN
+from model import create_model
+
+
+from datetime import datetime
+import pytz
+
 
 
 def select_device():
@@ -41,12 +43,16 @@ def run_epoch(network, loader, loss_function, device, optimizer=None):
     return total_loss / samples, correct / samples
 
 
-def train(config: TrainingConfig):
+def train(config: TrainingConfig, model_name=None, architecture="prokrastcnn"):
+    
     torch.manual_seed(config.random_seed)
     training_loader, validation_loader, class_names = create_data_loaders(config)
     device = select_device()
-    network = ProkrastCNN(len(class_names)).to(device)
+    architecture = architecture.lower()
+    network = create_model(architecture, len(class_names)).to(device)
     loss_function = nn.CrossEntropyLoss()
+    
+    
     optimizer = torch.optim.AdamW(
         network.parameters(), lr=config.learning_rate, weight_decay=1e-4
     )
@@ -54,12 +60,16 @@ def train(config: TrainingConfig):
         optimizer, mode="min", factor=0.5, patience=2
     )
     config.output_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = config.output_dir / "PoviNet.pt"
+    model_name = model_name or config.dataset_dir.name
+    checkpoint_path = config.output_dir / f"{model_name}.pt"
     best_loss = float("inf")
     epochs_without_improvement = 0
     history = []
     started_at = time.perf_counter()
-    print(f"Device: {device} | Classes: {class_names}")
+    print(
+        f"Architecture: {architecture} | Device: {device} | "
+        f"Classes ({len(class_names)} outputs): {class_names}"
+    )
 
     for epoch in range(1, config.epochs + 1):
         training_loss, training_accuracy = run_epoch(
@@ -78,7 +88,7 @@ def train(config: TrainingConfig):
                 "model_state_dict": network.state_dict(),
                 "class_names": class_names,
                 "image_size": config.image_size,
-                "architecture": "ProkrastCNN-baseline-v1",
+                "architecture": architecture,
                 "epoch": epoch,
                 "validation_loss": validation_loss,
             }, checkpoint_path)
@@ -93,7 +103,9 @@ def train(config: TrainingConfig):
             print("Early stopping")
             break
 
-    with (config.output_dir / "training.csv").open("w", newline="") as file:
+    with (config.output_dir / f"{model_name}.training.csv").open(
+        "w", newline=""
+    ) as file:
         writer = csv.writer(file)
         writer.writerow(("epoch", "training_loss", "training_accuracy",
                          "validation_loss", "validation_accuracy"))
@@ -109,27 +121,37 @@ def train(config: TrainingConfig):
     axes.set(xlabel="Epoch", ylabel="Loss")
     axes.legend()
     figure.tight_layout()
-    figure.savefig(config.output_dir / "training.png")
+    t = datetime.now(pytz.utc)
+    figure.savefig(config.output_dir / f"{model_name}.{t.strftime('%Y-%m-%d_%H-%M-%S')}.training.png")
     plt.close(figure)
     print(f"Best checkpoint: {checkpoint_path} | {time.perf_counter() - started_at:.1f}s")
     return checkpoint_path
 
 
-def main(argv=None):
+def train_all(
+    dataset_root=DATASETS_DIR,
+    output_dir=MODELS_DIR,
+    architecture="prokrastcnn",
+):
+    """Train one model for every direct child folder of ``dataset_root``."""
+    if not dataset_root.is_dir():
+        raise ValueError(f"Dataset root not found: {dataset_root}")
+    datasets = sorted(path for path in dataset_root.iterdir() if path.is_dir())
+    if not datasets:
+        raise ValueError(f"No model datasets found in: {dataset_root}")
     defaults = TrainingConfig()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=defaults.dataset_dir)
-    parser.add_argument("--output", type=Path, default=defaults.output_dir)
-    parser.add_argument("--epochs", type=int, default=defaults.epochs)
-    parser.add_argument("--batch-size", type=int, default=defaults.batch_size)
-    parser.add_argument("--image-size", type=int, default=defaults.image_size)
-    parser.add_argument("--learning-rate", type=float, default=defaults.learning_rate)
-    args = parser.parse_args(argv)
-    train(TrainingConfig(
-        dataset_dir=args.dataset, output_dir=args.output, epochs=args.epochs,
-        batch_size=args.batch_size, image_size=args.image_size,
-        learning_rate=args.learning_rate,
-    ))
+    return [
+        train(
+            replace(defaults, dataset_dir=dataset, output_dir=output_dir),
+            model_name=dataset.name,
+            architecture=architecture,
+        )
+        for dataset in datasets
+    ]
+
+
+def main():
+    train_all()
 
 
 if __name__ == "__main__":

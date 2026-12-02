@@ -4,14 +4,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
+DATASETS_DIR = PROJECT_DIR / "data"
 MODELS_DIR = PROJECT_DIR / "models"
 
 
 @dataclass(frozen=True)
 class TrainingConfig:
-    dataset_dir: Path = PROJECT_DIR / "data"
+    dataset_dir: Path = DATASETS_DIR
     output_dir: Path = MODELS_DIR
-    image_size: int = 128
+    image_size: int = 227
     batch_size: int = 32
     epochs: int = 30
     learning_rate: float = 1e-3

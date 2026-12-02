@@ -1,112 +1,186 @@
 # NeuroInspiredcomputing
 
-Bewegungserkennung mit OpenCV und eine getrennte CNN-Basis zur Bildklassifikation.
-Die Kamera erkennt bewegte Bereiche; sie verwendet das CNN bisher nicht zur Klassifikation.
+Dieses Projekt nimmt Trainingsbilder mit einer Kamera auf, trainiert ein CNN,
+exportiert das Modell nach ONNX und verwendet es anschließend für eine
+Live-Klassifikation.
+
+Eine ausführlichere Erklärung des Codes steht in `docs/TECHNIK.md`.
 
 ## Installation
 
-Für eine neue Umgebung eignet sich Python 3.12. Die vorhandene `.venv` verwendet
-Python 3.16 als Vorabversion und bleibt unverändert. Im Projektordner:
+Empfohlen ist Python 3.12.
+
+Windows PowerShell:
+
+```powershell
+py -3.12 -m venv .venv-312
+.venv-312\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+Linux oder macOS:
 
 ```sh
 python3.12 -m venv .venv-312
-.venv-312/bin/python -m pip install -r requirements.txt
 source .venv-312/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-Der explizite Interpreter im Installationsbefehl verhindert, dass Pakete in
-der alten `.venv` landen. In VS Code unter **Python: Select Interpreter**
-`.venv-312/bin/python` auswählen, falls noch die alte Umgebung aktiv ist.
+## Trainingsbilder aufnehmen
 
-`requirements.txt` enthält Kamera-, Trainings- und ONNX-Abhängigkeiten.
-Für PyTorch mit CUDA unter Linux/Windows gegebenenfalls zuerst die passende
-Variante nach der [offiziellen Anleitung](https://pytorch.org/get-started/locally/) installieren.
-
-## Dateien
-
-| Datei | Aufgabe |
-| --- | --- |
-| `main.py` | Startbefehle `camera`, `train`, `export` |
-| `camera.py` | Optical Flow / Frame-Differenz, Konturen und NMS |
-| `model.py` | CNN-Architektur `ProkrastCNN` |
-| `config.py` | Trainingsvorgaben und projektbezogene Pfade |
-| `data.py` | Bilder laden und reproduzierbar in Training/Validierung aufteilen |
-| `train.py` | Training, Validierung, Early Stopping und Checkpoints |
-| `export.py` | Checkpoint laden und als ONNX exportieren |
-| `models/` | Generierte Checkpoints, Labels und Trainingsberichte |
-
-Die CNN-Architektur ist eine neu ergänzte Basis mit drei Faltungsschichten.
-Die ursprüngliche `model.py` war leer. Alte Gewichte anderer Architekturen
-sind mit dieser Basis nicht automatisch kompatibel.
-
-## Kamera
-
-```sh
-python main.py camera
-# Alternativ: python camera.py
+```powershell
+python training_image_recorder.py
 ```
 
-In `camera.py` wählt `USE_OPTICAL_FLOW = True` Farnebäck, `False` aktiviert
-`absdiff`. `MIN_MOTION_PIXELS` und `MIN_LUMA_DIFFERENCE` steuern die jeweilige
-Empfindlichkeit; `MIN_CONTOUR_AREA` filtert kleine Bereiche. Mit `q` beenden.
-Die Kamera benötigt die Betriebssystemberechtigung des startenden Terminals/Editors.
+In der Oberfläche:
 
-## Dataset und Training
+1. Ein Label eingeben, zum Beispiel `Philipp@home`.
+2. `RGB` oder `Motion-Maske (S/W)` auswählen.
+3. Mit `Erstellen` die Aufnahme starten.
+4. Mit `Stoppen` den Abschnitt beenden.
 
-Ein Unterordner pro Klasse, mindestens zwei Bilder je Klasse:
+RGB-Bilder werden als JPEG gespeichert. Motion-Masken werden als verlustfreie
+PNG-Dateien gespeichert. Weiß bedeutet Bewegung, Schwarz bedeutet keine
+Bewegung.
+
+Die Ordnerstruktur sieht so aus:
 
 ```text
 data/
-  tasse/
-    bild1.jpg
-    bild2.jpg
-  telefon/
-    bild1.jpg
-    bild2.jpg
+  rgb/
+    Philipp@home/
+      bild1.jpg
+    null@home/
+      bild1.jpg
+  foreground/
+    Philipp@home/
+      maske1.png
+    null@home/
+      maske1.png
 ```
 
-```sh
-python main.py train --dataset ./data --epochs 30 --batch-size 32 --image-size 128
-# Alternativ: python train.py --dataset ./data
-python main.py train --help
+Der erste Ordner unter `data` ist der Name des späteren Modells. Jeder Ordner
+darunter ist eine Klasse. Jede Klasse braucht mindestens zwei Bilder.
+
+Optionale Einstellungen der Aufnahme:
+
+```powershell
+python training_image_recorder.py --camera 0 --image-size 128
 ```
 
-Der Loader sortiert die Klassennamen, skaliert Bilder auf die konfigurierte
-Größe und wandelt sie in RGB-Tensoren mit Werten von 0 bis 1 um. Pro Klasse
-werden ungefähr 20 % der Bilder für die Validierung reserviert (mindestens
-ein Bild, mindestens ein weiteres bleibt im Training). Die Aufteilung nutzt
-Seed 42. Zusammengehörige Videoaufnahmen vorher so auswählen, dass keine fast
-identischen Bilder die Bewertung zwischen Training und Validierung verfälschen.
+## Modell trainieren
 
-Training nutzt CUDA, falls verfügbar, sonst Apple MPS oder CPU. Der beste
-Checkpoint wird als `models/PoviNet.pt` gespeichert; er enthält Gewichte,
-Architekturkennung, Klassennamen und Bildgröße. `training.csv` enthält die
-Metriken, `training.png` den Loss-Verlauf. Jeder Lauf überschreibt diese Dateien;
-für getrennte Läufe `--output models/versuch-1` verwenden.
+Einfaches Projekt-CNN:
 
-## ONNX-Export
+```powershell
+python main.py train prokrastcnn
+```
 
-```sh
+AlexNet:
+
+```powershell
+python main.py train alexnet
+```
+
+GoogLeNet:
+
+```powershell
+python main.py train googlenet
+```
+
+Ohne Architekturangabe wird `prokrastcnn` verwendet.
+
+Der Trainingsbefehl trainiert jeden direkten Unterordner von `data`. Bei
+`data/rgb` entsteht deshalb `models/rgb.pt`. Die Anzahl der Ausgänge wird aus
+den Klassenordnern bestimmt. Zwei Klassen erzeugen bei AlexNet automatisch
+einen letzten Layer mit zwei Ausgängen.
+
+AlexNet wird in diesem Projekt aktuell neu initialisiert. Es werden keine
+vortrainierten ImageNet-Gewichte geladen.
+
+## ONNX exportieren
+
+```powershell
 python main.py export
-# Eigene Pfade:
-python export.py --checkpoint models/versuch-1/PoviNet.pt --output models/versuch-1/PoviNet.onnx
 ```
 
-Der Export prüft das Ergebnis mit ONNX Runtime und schreibt zusätzlich eine
-`.labels.txt` mit der Reihenfolge der Klassen. Eingabe: Float32 mit Form
-`[1, 3, image_size, image_size]`, RGB, Werte 0 bis 1. Ausgabe: Klassen-Logits,
-keine Wahrscheinlichkeiten. Für Wahrscheinlichkeiten Softmax anwenden.
+Für `models/rgb.pt` entstehen:
 
-Das CNN klassifiziert ganze Bilder bzw. zugeschnittene Objekte. Es ist kein
-trainierter Detektor für Bounding Boxes und wird nicht automatisch mit der
-Bewegungserkennung verbunden.
+```text
+models/rgb.onnx
+models/rgb.labels.txt
+```
+
+Die Labeldatei enthält die Reihenfolge der Ausgänge. Die ONNX-Ausgabe enthält
+Logits. Der größte Logit bestimmt die vorhergesagte Klasse.
+
+## Live-Kamera starten
+
+```powershell
+python main.py camera
+```
+
+Oder kurz:
+
+```powershell
+python main.py
+```
+
+Mit `q` wird die Kamera beendet. Alle `models/*.onnx` werden automatisch
+geladen. Für jedes ONNX-Modell muss eine gleichnamige `.labels.txt` vorhanden
+sein.
+
+## Bildgröße
+
+Die aktuelle Standardgröße steht in `config.py`:
+
+```python
+image_size: int = 128
+```
+
+Darum erwartet das aktuelle `rgb.onnx` eine Eingabe mit der Form
+`[1, 3, 128, 128]`.
+
+Für die bei ImageNet übliche Größe kann der Wert auf 224 geändert werden. Für
+echte zusätzliche Details sollten anschließend auch neue Bilder aufgenommen
+werden:
+
+```powershell
+python training_image_recorder.py --image-size 224
+python main.py train alexnet
+python main.py export
+```
+
+Bereits als 128 mal 128 Pixel gespeicherte Bilder erhalten durch Hochskalieren
+keine neuen Details.
+
+## Wichtige Dateien
+
+- `main.py`: Auswahl zwischen Kamera, Training und Export.
+- `training_image_recorder.py`: Aufnahme der Trainingsbilder.
+- `camera.py`: Optical Flow, Motion-Maske, Tracking und Live-Anzeige.
+- `data.py`: Laden und Aufteilen des Datasets.
+- `model.py`: ProkrastCNN, AlexNet und GoogLeNet.
+- `train.py`: Training und Speichern der Checkpoints.
+- `export.py`: Export der Checkpoints nach ONNX.
+- `classifier.py`: Ausführen der ONNX-Modelle.
+- `config.py`: Bildgröße, Batchgröße, Epochen und Pfade.
+- `docs/TECHNIK.md`: Technische Erklärung des Codes.
 
 ## Tests
 
-```sh
+```powershell
 python -m unittest discover -s tests -v
 ```
 
-Die Tests verwenden temporäre Testbilder und prüfen Bewegungserkennung,
-Datensplit sowie einen kurzen Trainingslauf mit Speichern und Laden.
-Sie benötigen keine Kamera und schreiben keine Modelle in den Projektordner.
+Die Tests benötigen keine Kamera und schreiben keine Modelle in den normalen
+`models`-Ordner.
+
+## Aktuelle Einschränkungen
+
+- AlexNet verwendet noch kein ImageNet-Transfer-Learning.
+- Training mit einer anderen Architektur überschreibt den Checkpoint mit
+  demselben Datasetnamen, zum Beispiel `models/rgb.pt`.
+- Die Live-Klassifikation übergibt aktuell RGB-Bilder an alle ONNX-Modelle. Ein
+  späteres `foreground.onnx` braucht deshalb noch eine Zuordnung, damit es die
+  Motion-Maske statt des RGB-Bildes erhält.

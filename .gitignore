@@ -4,8 +4,4 @@ __pycache__/
 *.py[cod]
 .DS_Store
 data/
-models/*.pt
-models/*.onnx
-models/*.onnx.data
-models/*.png
-models/*.csv
+tests/runtime_tmp/

@@ -1,25 +1,31 @@
-import argparse
+import sys
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Camera, CNN training and ONNX export")
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("camera", help="Run motion detection")
-    commands.add_parser("train", help="Train the CNN", add_help=False)
-    commands.add_parser("export", help="Export ONNX", add_help=False)
-    args, remaining = parser.parse_known_args()
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else "camera"
+    if command == "train":
+        from train import train_all
+        architecture = sys.argv[2] if len(sys.argv) > 2 else "prokrastcnn"
+        if len(sys.argv) > 3:
+            raise SystemExit("Use: python main.py train [prokrastcnn|alexnet|googlenet]")
+        return train_all(architecture=architecture)
+    if command == "export":
+        from export import export_from_args
+        return export_from_args(sys.argv[2:])
+    if command != "camera":
+        raise SystemExit(
+            "Use: python main.py [camera|"
+            "train [prokrastcnn|alexnet|googlenet]|"
+            "export [checkpoint-name [output-name]]]"
+        )
 
-    if args.command == "camera":
-        if remaining:
-            parser.error(f"Unknown camera arguments: {' '.join(remaining)}")
-        from camera import main as run
-        run()
-    elif args.command == "train":
-        from train import main as run
-        run(remaining)
-    else:
-        from export import main as run
-        run(remaining)
+    from camera import run_camera
+    from classifier import Classifier
+
+    classifier = Classifier()
+    if not classifier:
+        print("No ONNX models found. Run training and export first.")
+    return run_camera(classifier)
 
 
 if __name__ == "__main__":
